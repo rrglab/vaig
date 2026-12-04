@@ -67,6 +67,9 @@ def package(
     )
 
 
+_DEFAULT_PACKAGE = object()
+
+
 def evidence(
     evidence_id,
     *,
@@ -78,9 +81,12 @@ def evidence(
     credibility=ClaimCredibility.MEDIUM,
     corroboration=1,
     purpose_risk=PurposeRisk.LOW,
-    package_ref=None,
+    package_ref=_DEFAULT_PACKAGE,
     intake_state=None,
 ):
+    if package_ref is _DEFAULT_PACKAGE:
+        package_ref = package(package_id=f"pkg-{evidence_id}")
+        intake_state = EvidenceIntakeState.VALID if intake_state is None else intake_state
     if package_ref is not None:
         return evidence_item_from_package(
             evidence_id=evidence_id,
@@ -107,16 +113,19 @@ def evidence(
 
 
 def test_unknown_provenance_is_discarded_and_no_citable_evidence_fails_closed():
-    result = AnalyticTradecraftGate().assess(
-        evidence=(
-            evidence(
-                "e1",
-                supports=("h1",),
-                provenance_known=False,
+    with pytest.warns(DeprecationWarning, match="bind an EvidencePackageBinding") as emitted:
+        result = AnalyticTradecraftGate().assess(
+            evidence=(
+                evidence(
+                    "e1",
+                    supports=("h1",),
+                    provenance_known=False,
+                    package_ref=None,
+                ),
             ),
-        ),
-        alternatives=(alternative("h1"),),
-    )
+            alternatives=(alternative("h1"),),
+        )
+    assert len(emitted) == 1
 
     assert result.state == TradecraftState.INSUFFICIENT
     assert result.evidence[0].disposition == EvidenceDisposition.DISCARD
@@ -127,17 +136,20 @@ def test_unknown_provenance_is_discarded_and_no_citable_evidence_fails_closed():
 
 
 def test_uncorroborated_or_high_influence_risk_evidence_is_background_only():
-    result = AnalyticTradecraftGate().assess(
-        evidence=(
-            evidence("e1", supports=("h1",), corroboration=0),
-            evidence(
-                "e2",
-                supports=("h1",),
-                purpose_risk=PurposeRisk.HIGH,
+    with pytest.warns(DeprecationWarning, match="bind an EvidencePackageBinding") as emitted:
+        result = AnalyticTradecraftGate().assess(
+            evidence=(
+                evidence("e1", supports=("h1",), corroboration=0, package_ref=None),
+                evidence(
+                    "e2",
+                    supports=("h1",),
+                    purpose_risk=PurposeRisk.HIGH,
+                    package_ref=None,
+                ),
             ),
-        ),
-        alternatives=(alternative("h1"),),
-    )
+            alternatives=(alternative("h1"),),
+        )
+    assert len(emitted) == 2
 
     assert result.state == TradecraftState.INSUFFICIENT
     assert [item.disposition for item in result.evidence] == [
@@ -207,11 +219,13 @@ def test_unsupported_collapse_assumption_blocks_high_consequence_case():
 def test_high_consequence_without_package_binding_fails_closed():
     # #141.7: an exact upstream EvidencePackage binding is mandatory for
     # consequential evaluation; locally-asserted source truth is not enough.
-    result = AnalyticTradecraftGate().assess(
-        evidence=(evidence("e1", supports=("h1",)),),
-        alternatives=(alternative("h1"),),
-        high_consequence=True,
-    )
+    with pytest.warns(DeprecationWarning, match="bind an EvidencePackageBinding") as emitted:
+        result = AnalyticTradecraftGate().assess(
+            evidence=(evidence("e1", supports=("h1",), package_ref=None),),
+            alternatives=(alternative("h1"),),
+            high_consequence=True,
+        )
+    assert len(emitted) == 1
     assert result.state == TradecraftState.INSUFFICIENT
     assert result.blocks_consequential_action is True
     assert any(
